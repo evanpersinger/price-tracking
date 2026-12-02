@@ -375,6 +375,9 @@ def _read_printed_date(receipt: dict, today: date | None = None) -> dict:
 _DEAL_LINE_RE = re.compile(
     r"\b(savings?|discount|coupon|promo|promotion|markdown|rebate|you saved)\b|\bsale\b", re.IGNORECASE
 )
+# A line that is only "SUBTOTAL" or "TOTAL" (maybe with its amount) is a summary the model sometimes lists as an item.
+# Any other letter on the line, like "Total Greek Yogurt", keeps it an item.
+_SUMMARY_LINE_RE = re.compile(r"^\s*(sub\s*)?total\b[^a-z]*$", re.IGNORECASE)
 # A Costco discount line, "0000391935 /5051501", starts with its own long number and names the item code it took money
 # off after a slash. A size like "6/2000ML" in a product name has no long number in front, so it never matches.
 _DISCOUNT_FOR_RE = re.compile(r"^\s*\d{6,}\s*/\s*(\d{4,})")
@@ -433,6 +436,7 @@ def _drop_deals(receipt: dict) -> dict:
             (isinstance(price, int | float) and price <= 0)
             or bool(_DEAL_LINE_RE.search(raw_name))
             or bool(_DISCOUNT_FOR_RE.search(raw_name))
+            or bool(_SUMMARY_LINE_RE.match(raw_name))
         )
         is_on_sale = item.get("on_sale") is True or any(
             re.search(rf"(?<!\d){re.escape(code)}(?!\d)", raw_name) for code in discounted_codes
