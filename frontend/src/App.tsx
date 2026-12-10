@@ -32,15 +32,23 @@ export default function App() {
   // The modal reads the receipt, the review page then shows what was found until it's added or cancelled. The id
   // gives each receipt its own review state, so a new one never inherits the edits of the last.
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false)
+  const [droppedFile, setDroppedFile] = useState<File | undefined>(undefined)
   const [review, setReview] = useState<{ id: number; result: ReceiptResult } | null>(null)
   const openReceiptModal = () => setIsReceiptModalOpen(true)
 
   return (
-    // A dropped file outside the modal must do nothing, not open the image in the tab
+    // A file dropped anywhere on the page opens the modal and reads it, a hidden shortcut for Add Item. During a
+    // review it does nothing, so a stray drop can't replace the edits. It never opens the image in the tab.
     <div
       className={review !== null ? 'page page-review' : showAbbreviations ? 'page' : 'page page-split'}
       onDragOver={(event) => event.preventDefault()}
-      onDrop={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault()
+        const file = event.dataTransfer.files[0]
+        if (!file || review !== null || isReceiptModalOpen) return
+        setDroppedFile(file)
+        setIsReceiptModalOpen(true)
+      }}
     >
       {review === null && (
         <button type="button" className="add-item-button" onClick={openReceiptModal}>
@@ -49,7 +57,11 @@ export default function App() {
       )}
       {isReceiptModalOpen && (
         <ReceiptModal
-          onClose={() => setIsReceiptModalOpen(false)}
+          initialFile={droppedFile}
+          onClose={() => {
+            setIsReceiptModalOpen(false)
+            setDroppedFile(undefined)
+          }}
           onResult={(result) => setReview((previous) => ({ id: (previous?.id ?? 0) + 1, result }))}
         />
       )}
