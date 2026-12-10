@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytesseract
 import requests
-from PIL import Image, ImageEnhance, ImageFilter
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 from pytesseract import Output
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
@@ -494,26 +494,52 @@ def _misread_code(raw_name: str) -> str | None:
     return None
 
 
+def _is_valid_upc(code: str) -> bool:
+    return bool(re.fullmatch(r"\d{12}", code)) and upc_check_digit(code[:11]) == code[11]
+
+
+def _ocr_valid_upcs(image_b64: str) -> set[str]:
+    """Every 12 digit barcode Tesseract reads on the receipt that passes its check digit. The original photo with
+    --psm 4 (one column of lines) is the setting that read Sport Chek's code right; the sharpened image used for the
+    fuel check turned its 8 into a 2. Empty when OCR can't run."""
+    try:
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(base64.standard_b64decode(image_b64))))
+        text = pytesseract.image_to_string(image, config=r"--oem 3 --psm 4")
+    except (pytesseract.TesseractError, OSError):
+        return set()
+    return {code for code in re.findall(r"(?<!\d)\d{12}(?!\d)", text) if _is_valid_upc(code)}
+
+
+def _ask_model_for_code(name: str, misread: str, image_b64: str) -> str:
+    """The model's second read of one line's code. Asking the same full prompt again would give the same misread
+    (temperature 0), so the question points at the one line. Empty when the call fails."""
+    prompt = (
+        f"On this receipt, the item line '{name}' has a 12 digit product code printed with it, which was "
+        f"read as {misread}. Read that code again digit by digit, exactly as printed. Return a JSON object "
+        "with code (the 12 digits as a string)."
+    )
+    try:
+        return str(_extract_json(_ask_ollama(RECEIPT_MODEL, prompt, image_b64)).get("code") or "")
+    except (ValueError, requests.exceptions.RequestException):
+        return ""
+
+
 def _reread_misread_codes(receipt: dict, image_b64: str) -> dict:
-    """Ask the model again for each code that failed its check digit, one line at a time, and keep the new code only
-    when it passes. Asking the same full prompt again would give the same misread (temperature 0), so the question
-    points at the one line. A code still failing is left as it is, and the review page warns about it."""
+    """Fix each code that failed its check digit. Tesseract goes first: a valid barcode it read that's one digit off
+    the model's is taken, one digit so another item's barcode can't swap in. Otherwise the model is asked again. A new
+    code is kept only when it passes the check digit, else the first read stays and the review page warns about it."""
+    ocr_codes: set[str] | None = None  # OCR runs once per receipt, and only when a code needs it
     items = []
     for item in receipt.get("items") or []:
         raw_name = str(item.get("raw_name") or "")
         misread = _misread_code(raw_name)
         if misread:
             name = raw_name[len(misread):].strip()
-            prompt = (
-                f"On this receipt, the item line '{name}' has a 12 digit product code printed with it, which was "
-                f"read as {misread}. Read that code again digit by digit, exactly as printed. Return a JSON object "
-                "with code (the 12 digits as a string)."
-            )
-            try:
-                code = str(_extract_json(_ask_ollama(RECEIPT_MODEL, prompt, image_b64)).get("code") or "")
-            except (ValueError, requests.exceptions.RequestException):
-                code = ""  # the first read still stands, the review page warns about it
-            if re.fullmatch(r"\d{12}", code) and upc_check_digit(code[:11]) == code[11]:
+            if ocr_codes is None:
+                ocr_codes = _ocr_valid_upcs(image_b64)
+            close = [code for code in ocr_codes if sum(a != b for a, b in zip(code, misread)) == 1]
+            code = close[0] if len(close) == 1 else _ask_model_for_code(name, misread, image_b64)
+            if _is_valid_upc(code):
                 item = {**item, "raw_name": f"{code} {name}"}
         items.append(item)
     return {**receipt, "items": items}

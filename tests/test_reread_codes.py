@@ -1,4 +1,4 @@
-"""Asking the model again for a 12 digit item code that fails its own check digit."""
+"""Fixing a 12 digit item code that fails its own check digit, with Tesseract first and the model second."""
 
 import json
 
@@ -7,33 +7,48 @@ import pytest
 import extract_receipt
 
 MISREAD = "888408260953 NIKE CREW 6PK"  # printed as 888408260963, a 6 read as a 5
+FIXED = "888408260963 NIKE CREW 6PK"
 
 
 def receipt(raw_name: str) -> dict:
     return {"store": "SportChek", "items": [{"raw_name": raw_name, "price": 34.0}]}
 
 
-def stub_reread(monkeypatch: pytest.MonkeyPatch, code: str) -> list[str]:
+def stub(monkeypatch: pytest.MonkeyPatch, ocr_codes: set[str], model_code: str) -> list[str]:
+    """Tesseract reads ocr_codes (already check digit valid) and the model answers model_code. Returns the prompts."""
     prompts: list[str] = []
 
     def ask(_model: str, prompt: str, _image_b64: str) -> str:
         prompts.append(prompt)
-        return json.dumps({"code": code})
+        return json.dumps({"code": model_code})
 
+    monkeypatch.setattr(extract_receipt, "_ocr_valid_upcs", lambda _image_b64: ocr_codes)
     monkeypatch.setattr(extract_receipt, "_ask_ollama", ask)
     return prompts
 
 
-def test_a_misread_code_is_replaced_by_a_reread_that_passes_its_check_digit(monkeypatch: pytest.MonkeyPatch) -> None:
-    stub_reread(monkeypatch, "888408260963")
+def test_a_tesseract_barcode_one_digit_off_fixes_the_code_without_asking_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prompts = stub(monkeypatch, {"888408260963", "060410054383"}, "")
 
     result = extract_receipt._reread_misread_codes(receipt(MISREAD), "image")
 
-    assert result["items"][0]["raw_name"] == "888408260963 NIKE CREW 6PK"
+    assert result["items"][0]["raw_name"] == FIXED
+    assert prompts == []
+
+
+def test_the_model_is_asked_when_tesseract_has_nothing_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts = stub(monkeypatch, {"060410054383"}, "888408260963")
+
+    result = extract_receipt._reread_misread_codes(receipt(MISREAD), "image")
+
+    assert result["items"][0]["raw_name"] == FIXED
+    assert len(prompts) == 1
 
 
 def test_a_reread_that_still_fails_its_check_digit_keeps_the_first_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    stub_reread(monkeypatch, "888408260953")
+    stub(monkeypatch, set(), "888408260953")
 
     result = extract_receipt._reread_misread_codes(receipt(MISREAD), "image")
 
@@ -47,7 +62,7 @@ def test_a_reread_that_still_fails_its_check_digit_keeps_the_first_read(monkeypa
     "EGGS",
 ])
 def test_a_code_with_nothing_wrong_is_not_reread(monkeypatch: pytest.MonkeyPatch, raw_name: str) -> None:
-    prompts = stub_reread(monkeypatch, "000000000000")
+    prompts = stub(monkeypatch, {"888408260963"}, "000000000000")
 
     result = extract_receipt._reread_misread_codes(receipt(raw_name), "image")
 
