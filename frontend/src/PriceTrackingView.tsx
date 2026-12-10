@@ -119,8 +119,7 @@ export function PriceTrackingView({ country }: PriceTrackingViewProps) {
         if (entries.length === 0) {
           return (
             <p className="status">
-              No price tracking yet. A purchase is recorded each time an item with an item code and a date is added
-              from a receipt (gas needs no code).
+              No price tracking yet. A purchase is recorded each time an item with a date is added from a receipt.
             </p>
           )
         }
