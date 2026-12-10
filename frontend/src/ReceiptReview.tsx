@@ -42,6 +42,13 @@ const DOSE_UNITS = ['mg', 'g', 'ml', 'L', 'IU'] as const
 type DoseUnit = (typeof DOSE_UNITS)[number]
 const DOSE_GRAMS_PER_UNIT: Partial<Record<DoseUnit, number>> = { mg: 1 / 1000, g: 1 }
 const DOSE_ML_PER_UNIT: Partial<Record<DoseUnit, number>> = { ml: 1, L: 1000 }
+// Amount per unit and size are always both weight or both volume: picking a unit in one switches the other only when
+// it's the other kind, so 500 mg stays mg next to a size in g. IU and 'none' are neither and leave the other alone.
+const KIND_OF_UNIT: Partial<Record<DoseUnit | SizeUnit, 'g' | 'ml'>> = { mg: 'g', g: 'g', kg: 'g', ml: 'ml', L: 'ml' }
+
+function kindOf(unit: string): 'g' | 'ml' | undefined {
+  return KIND_OF_UNIT[unit as DoseUnit | SizeUnit]
+}
 
 // One receipt item as it's being edited: every field is the text in its input box
 interface Row {
@@ -638,7 +645,11 @@ export function ReceiptReview({ result, onDone }: Props) {
                             disabled={locked || row.hasNoSize}
                             onChange={(event) => {
                               const doseUnit = event.target.value as DoseUnit
-                              patchRow(row.id, { doseUnit, ...doseTotal(row.count, row.dose, doseUnit) })
+                              patchRow(row.id, {
+                                doseUnit,
+                                unit: kindOf(doseUnit) !== kindOf(row.unit) ? (kindOf(doseUnit) ?? row.unit) : row.unit,
+                                ...doseTotal(row.count, row.dose, doseUnit),
+                              })
                             }}
                           >
                             {(isSodaRow(row) ? SODA_DOSE_UNITS : DOSE_UNITS).map((unit) => (
@@ -682,7 +693,8 @@ export function ReceiptReview({ result, onDone }: Props) {
                             disabled={locked}
                             onChange={(event) => {
                               const unit = toUnit(event.target.value)
-                              patchRow(row.id, unit === 'none' ? { unit, size: '' } : { unit })
+                              const doseUnit = kindOf(unit) !== kindOf(row.doseUnit) ? (kindOf(unit) ?? row.doseUnit) : row.doseUnit
+                              patchRow(row.id, unit === 'none' ? { unit, size: '' } : { unit, doseUnit })
                             }}
                           >
                             <option value="">Unit</option>
