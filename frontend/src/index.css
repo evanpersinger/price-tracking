@@ -66,13 +66,13 @@ body {
   position: absolute; /* not fixed, so it scrolls away with the page instead of following down a long table */
   top: 16px;
   left: 16px;
-  padding: 14px 36px;
+  padding: 18px 44px;
   background: var(--btn-add);
   border: none;
   border-radius: 999px;
   color: var(--btn-text);
   font: inherit;
-  font-size: 1.75rem;
+  font-size: 2rem;
   font-weight: 600;
   cursor: pointer;
   z-index: 10;
