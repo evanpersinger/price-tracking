@@ -109,7 +109,8 @@ export interface SearchList {
   offers: SearchOffer[]
 }
 
-// The body of POST /api/items. A size (item_count, weight_g or volume_ml) is required, at least one of the three.
+// The body of POST /api/items. A size (item_count, weight_g or volume_ml) is required, at least one of the three,
+// unless size_unknown is set.
 export interface NewItem {
   country: Country
   store: string
@@ -126,6 +127,7 @@ export interface NewItem {
   dose_mg?: number
   unit_volume_ml?: number // the volume of a single can or bottle
   from_lookup?: boolean // filled in from Open Food Facts, only logged by the server
+  size_unknown?: boolean // picked "unknown" because the size can't be found, saved without one
 }
 
 // What POST /api/items sends back, only the part the review page uses

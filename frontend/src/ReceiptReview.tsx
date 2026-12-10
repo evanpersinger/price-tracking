@@ -27,7 +27,8 @@ interface Props {
 type RowStatus = 'idle' | 'saving' | 'added' | 'failed'
 
 // What the size number is in. 'none' is for items sold as identical units (soda cans), where the count is the size.
-const SIZE_UNITS = ['g', 'kg', 'ml', 'L', 'none'] as const
+// 'unknown' is picked on purpose when the size can't be found: saved with no size, so only its price is tracked.
+const SIZE_UNITS = ['g', 'kg', 'ml', 'L', 'none', 'unknown'] as const
 export type SizeUnit = (typeof SIZE_UNITS)[number]
 
 function toUnit(value: string): SizeUnit | '' {
@@ -83,7 +84,7 @@ interface Row {
 // which is how a can of Dr Pepper once saved as 355 mg, so a soda's Amount unit is always ml and its size unit is a
 // volume or none.
 const SODA_DOSE_UNITS: readonly DoseUnit[] = ['ml']
-const SODA_SIZE_UNITS: readonly SizeUnit[] = ['ml', 'L', 'none']
+const SODA_SIZE_UNITS: readonly SizeUnit[] = ['ml', 'L', 'none', 'unknown']
 
 function isSodaRow(row: Row): boolean {
   return isSoda(row.brand, `${row.rawName} ${row.displayName}`)
@@ -103,7 +104,7 @@ function doseUnitOf(row: Row): DoseUnit {
 
 type RowFields = Pick<
   NewItem,
-  'name' | 'display_name' | 'price_cents' | 'item_count' | 'weight_g' | 'volume_ml' | 'brand' | 'fuel_type' | 'dose_mg' | 'unit_volume_ml'
+  'name' | 'display_name' | 'price_cents' | 'item_count' | 'weight_g' | 'volume_ml' | 'brand' | 'fuel_type' | 'dose_mg' | 'unit_volume_ml' | 'size_unknown'
 >
 
 // The receipt name is always saved next to the display name. It's only empty when the reader found no text at all, then
@@ -261,6 +262,7 @@ function checkRow(row: Row): { problems: string[]; fields: RowFields | null } {
   // A count only makes sense for identical units (12 cans, 1 bath tissue pack), where it's the whole size. A
   // weight or volume item (chicken strips, cheese) is already sized by weight_g/volume_ml, so it's optional there.
   const countRequired = row.unit === 'none'
+  const sizeUnknown = row.unit === 'unknown'
 
   const problems: string[] = []
   if (!row.displayName.trim()) problems.push('name')
@@ -269,7 +271,7 @@ function checkRow(row: Row): { problems: string[]; fields: RowFields | null } {
   else if (count !== null && !Number.isInteger(count)) problems.push('whole-number count')
   if (row.unit === '') problems.push('unit')
   else if (isSodaRow(row) && !SODA_SIZE_UNITS.includes(row.unit)) problems.push('ml or L')
-  else if (row.unit !== 'none' && size === null) problems.push('size')
+  else if (row.unit !== 'none' && !sizeUnknown && size === null) problems.push('size')
   if (problems.length > 0 || price === null) return { problems, fields: null }
 
   return {
@@ -278,7 +280,7 @@ function checkRow(row: Row): { problems: string[]; fields: RowFields | null } {
       name: savedReceiptName(row),
       display_name: row.displayName.trim(),
       price_cents: Math.round(price * 100),
-      item_count: count ?? undefined,
+      item_count: sizeUnknown ? undefined : (count ?? undefined),
       weight_g: row.unit === 'g' ? (size ?? undefined) : row.unit === 'kg' && size !== null ? Math.round(size * 1000) : undefined,
       volume_ml: row.unit === 'ml' ? (size ?? undefined) : row.unit === 'L' && size !== null ? Math.round(size * 1000) : undefined,
       brand: row.brand.trim() || NO_BRAND,
@@ -288,6 +290,7 @@ function checkRow(row: Row): { problems: string[]; fields: RowFields | null } {
       dose_mg: dose === null || doseGramsPerUnit === undefined ? undefined : dose * doseGramsPerUnit * 1000,
       // The volume of one can or bottle, in ml (an L amount x1000), the same way dose_mg is the dose of one capsule
       unit_volume_ml: dose === null || doseMlPerUnit === undefined ? undefined : Math.round(dose * doseMlPerUnit * 1000) / 1000,
+      size_unknown: sizeUnknown || undefined,
     },
   }
 }
@@ -624,7 +627,7 @@ export function ReceiptReview({ result, onDone }: Props) {
                           step="1"
                           aria-label={`Count of item ${rowNumber}`}
                           value={row.count}
-                          disabled={locked}
+                          disabled={locked || row.unit === 'unknown'}
                           onChange={(event) => {
                             const count = event.target.value
                             patchRow(row.id, { count, ...doseTotal(count, row.dose, doseUnitOf(row)) })
@@ -693,7 +696,7 @@ export function ReceiptReview({ result, onDone }: Props) {
                             step="any"
                             aria-label={`Size of item ${rowNumber}`}
                             value={row.size}
-                            disabled={locked || row.unit === 'none' || row.unit === ''}
+                            disabled={locked || row.unit === 'none' || row.unit === 'unknown' || row.unit === ''}
                             onChange={(event) => patchRow(row.id, { size: event.target.value })}
                           />
                           <select
@@ -703,7 +706,8 @@ export function ReceiptReview({ result, onDone }: Props) {
                             disabled={locked}
                             onChange={(event) => {
                               const unit = toUnit(event.target.value)
-                              patchRow(row.id, unit === 'none' ? { unit, size: '' } : { unit })
+                              // unknown clears the count too, any count would give the item a size
+                              patchRow(row.id, unit === 'unknown' ? { unit, size: '', count: '' } : unit === 'none' ? { unit, size: '' } : { unit })
                             }}
                           >
                             <option value="">Unit</option>
