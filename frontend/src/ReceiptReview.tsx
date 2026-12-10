@@ -43,7 +43,8 @@ type DoseUnit = (typeof DOSE_UNITS)[number]
 const DOSE_GRAMS_PER_UNIT: Partial<Record<DoseUnit, number>> = { mg: 1 / 1000, g: 1 }
 const DOSE_ML_PER_UNIT: Partial<Record<DoseUnit, number>> = { ml: 1, L: 1000 }
 // Amount per unit and size are always both weight or both volume: picking a unit in one switches the other only when
-// it's the other kind, so 500 mg stays mg next to a size in g. IU and 'none' are neither and leave the other alone.
+// it's the other kind, so 500 mg stays mg next to a size in g (doseUnitOf follows the size, the dose dropdown sets the
+// size). IU and 'none' are neither and leave the other alone.
 const KIND_OF_UNIT: Partial<Record<DoseUnit | SizeUnit, 'g' | 'ml'>> = { mg: 'g', g: 'g', kg: 'g', ml: 'ml', L: 'ml' }
 
 function kindOf(unit: string): 'g' | 'ml' | undefined {
@@ -88,8 +89,12 @@ function isSodaRow(row: Row): boolean {
   return isSoda(row.brand, `${row.rawName} ${row.displayName}`)
 }
 
+// Follows the size's kind (see KIND_OF_UNIT), so a size that came filled in as ml shows ml here too, not the mg default
 function doseUnitOf(row: Row): DoseUnit {
-  return isSodaRow(row) ? 'ml' : row.doseUnit
+  if (isSodaRow(row)) return 'ml'
+  const sizeKind = kindOf(row.unit)
+  const doseKind = kindOf(row.doseUnit)
+  return sizeKind && doseKind && sizeKind !== doseKind ? sizeKind : row.doseUnit
 }
 
 type RowFields = Pick<
@@ -693,8 +698,7 @@ export function ReceiptReview({ result, onDone }: Props) {
                             disabled={locked}
                             onChange={(event) => {
                               const unit = toUnit(event.target.value)
-                              const doseUnit = kindOf(unit) !== kindOf(row.doseUnit) ? (kindOf(unit) ?? row.doseUnit) : row.doseUnit
-                              patchRow(row.id, unit === 'none' ? { unit, size: '' } : { unit, doseUnit })
+                              patchRow(row.id, unit === 'none' ? { unit, size: '' } : { unit })
                             }}
                           >
                             <option value="">Unit</option>
