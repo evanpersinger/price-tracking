@@ -3,7 +3,7 @@ import { addItem, lookupBarcode } from './api.ts'
 import { findBrandInName, findClosestBrand, isOldSpice, isSoda } from './brands.ts'
 import { COUNTRIES } from './countries.ts'
 import { dedupeExact } from './dedupeExact.ts'
-import { splitItemCode } from './itemCode.ts'
+import { looksMisread, splitItemCode } from './itemCode.ts'
 import { fixItemWords } from './itemWords.ts'
 import { guessCountry } from './guessCountry.ts'
 import { pricePerLitre } from './fuel.ts'
@@ -586,6 +586,7 @@ export function ReceiptReview({ result, onDone }: Props) {
                           disabled={locked}
                           onChange={(event) => patchRow(row.id, { code: event.target.value || undefined })}
                         />
+                        {looksMisread(row.code) && <div className="raw-name">This code looks misread, check it</div>}
                       </td>
                     )}
                     <td>
@@ -800,6 +801,7 @@ export function ReceiptReview({ result, onDone }: Props) {
                             disabled={locked}
                             onChange={(event) => patchRow(row.id, { code: event.target.value || undefined })}
                           />
+                          {looksMisread(row.code) && <div className="raw-name">This code looks misread, check it</div>}
                         </td>
                         <td>
                           <input

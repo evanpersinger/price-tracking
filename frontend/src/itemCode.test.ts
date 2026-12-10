@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { splitItemCode } from './itemCode.ts'
+import { looksMisread, splitItemCode } from './itemCode.ts'
 
 describe('splitItemCode', () => {
   it('takes a code printed in front of the name (Costco)', () => {
@@ -47,5 +47,21 @@ describe('splitItemCode', () => {
 
   it('does not mistake a longer word starting with "Item No" for the label', () => {
     expect(splitItemCode('Item Notes: 5')).toEqual({ code: undefined, name: 'Item Notes: 5' })
+  })
+})
+
+describe('looksMisread', () => {
+  it('flags a 12 digit barcode whose check digit is wrong', () => {
+    expect(looksMisread('888408260953')).toBe(true)
+  })
+
+  it.each([
+    ['a valid 12 digit barcode', '888408260963'],
+    ['an 11 digit Superstore code', '85790000517'],
+    ['a Costco item number', '6262016'],
+    ['a Walmart code with a 0 for its check digit', '888408260950'],
+    ['no code', undefined],
+  ])('leaves %s alone', (_label, code) => {
+    expect(looksMisread(code)).toBe(false)
   })
 })

@@ -26,3 +26,13 @@ export function splitItemCode(printedName: string): PrintedItem {
   const withoutCode = match ? `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}` : text
   return { code: match?.[1] ?? match?.[0], name: withoutCode.replace(/\s+/g, ' ').trim() }
 }
+
+// A 12 digit barcode's last digit is a checksum of the other 11, so a code that fails it was misread (a 6 read as a
+// 5 and so on). 11 digit codes (Superstore drops the check digit) and Costco's own numbers have nothing to check.
+// shortcut: a code ending in 0 is never flagged, since Walmart prints a 0 where the check digit goes; a misread whose
+// real check digit is 0 slips through, add the store to the check if that turns up.
+export function looksMisread(code: string | undefined): boolean {
+  if (!code || !/^\d{12}$/.test(code) || code.endsWith('0')) return false
+  const total = [...code.slice(0, 11)].reduce((sum, digit, i) => sum + Number(digit) * (i % 2 === 0 ? 3 : 1), 0)
+  return (10 - (total % 10)) % 10 !== Number(code[11])
+}
