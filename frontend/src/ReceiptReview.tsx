@@ -404,6 +404,7 @@ export function ReceiptReview({ result, onDone }: Props) {
           display_name: fixItemWords(fields.display_name),
           brand,
           item_code: row.code,
+          from_lookup: row.fromLookup,
         })
         patchRow(row.id, { status: 'added', historyOnly: added.history_only })
       } catch (caught) {

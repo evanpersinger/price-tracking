@@ -125,6 +125,7 @@ export interface NewItem {
   fuel_type?: string
   dose_mg?: number
   unit_volume_ml?: number // the volume of a single can or bottle
+  from_lookup?: boolean // filled in from Open Food Facts, only logged by the server
 }
 
 // What POST /api/items sends back, only the part the review page uses
