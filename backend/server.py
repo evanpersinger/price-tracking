@@ -150,6 +150,9 @@ class NewItem(BaseModel):
     # the volume of a single can or bottle, empty when not applicable
     unit_volume_ml: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     from_lookup: bool = False  # the review page filled this item in from Open Food Facts, only logged
+    # The person picked "unknown" because the size can't be found: saved without one, so its price is still tracked
+    # by its code but it's left out of every per-unit comparison until a later save adds the size
+    size_unknown: bool = False
 
     model_config = {"str_strip_whitespace": True}
 
@@ -158,7 +161,7 @@ class NewItem(BaseModel):
         has_size = self.item_count is not None or self.weight_g is not None or self.volume_ml is not None
         # A by-weight item (produce, a bulk bin) has no fixed size at all, the rate is typed into the name
         # instead, same convention ByWeightTable already reads for display (see UNIT_PRICE below).
-        if not has_size and not UNIT_PRICE.search(self.name):
+        if not has_size and not self.size_unknown and not UNIT_PRICE.search(self.name):
             raise ValueError(
                 'an item needs a size (item_count, weight_g or volume_ml), or a typed unit price like '
                 '"($7.72 per kg)" in the name for a by-weight item with no fixed size'

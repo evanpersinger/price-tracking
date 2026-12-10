@@ -125,6 +125,16 @@ def test_a_by_weight_item_with_no_size_but_a_typed_unit_price_is_accepted(add_it
     assert (item["item_count"], item["weight_g"], item["volume_ml"]) == (None, None, None)
 
 
+def test_an_item_whose_size_is_marked_unknown_is_saved_and_tracked_but_left_out_of_cheapest(
+    client: TestClient, add_item: Callable[..., dict]
+) -> None:
+    item = add_item(item_count=None, item_code="123456", purchased_on="2026-09-28", size_unknown=True)
+
+    assert (item["item_count"], item["weight_g"], item["volume_ml"]) == (None, None, None)
+    assert history() == [(item["id"], item["price_cents"], "2026-09-28")]
+    assert client.get("/api/cheapest", params={"country": "CA"}).json() == []
+
+
 @pytest.mark.parametrize("price_cents", [0, -1])
 def test_price_under_a_cent_is_rejected(client: TestClient, price_cents: int) -> None:
     response = client.post(
