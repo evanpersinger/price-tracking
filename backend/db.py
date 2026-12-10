@@ -54,6 +54,16 @@ CREATE TABLE IF NOT EXISTS student_discounts (
     discount TEXT,
     days TEXT
 );
+
+-- Every barcode looked up on Open Food Facts, misses included, so a code is only ever sent once.
+-- Open Food Facts data is under the ODbL, so this table is a copy of their data.
+CREATE TABLE IF NOT EXISTS barcode_lookups (
+    barcode TEXT PRIMARY KEY,
+    name TEXT,                    -- empty when Open Food Facts didn't know the product
+    brand TEXT,
+    quantity TEXT,                -- the package size as their volunteers typed it, e.g. "125 g"
+    looked_up_on TEXT NOT NULL    -- ISO date
+);
 """
 
 # Columns added to items after the first version, added to a database that was created without them

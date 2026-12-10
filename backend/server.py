@@ -442,6 +442,97 @@ async def read_receipt(request: Request) -> dict:
         receipt_lock.release()
 
 
+OFF_URL = "https://world.openfoodfacts.org/api/v3/product/{}.json?fields=product_name,brands,quantity"
+OFF_USER_AGENT = "price-tracking/1.0 (https://github.com/evanpersinger/price-tracking)"  # they require a contact
+OFF_TIMEOUT_SECONDS = 10
+OFF_MIN_GAP_SECONDS = 4  # their limit is 15 product reads a minute, and going over can get the IP banned
+MAX_PRODUCT_TEXT = 200
+BARCODE_BODY = re.compile(r"[0-9]{11,12}")
+barcode_lock = threading.Lock()  # one Open Food Facts call at a time, spaced OFF_MIN_GAP_SECONDS apart
+_last_barcode_call = 0.0
+
+
+class BarcodeProduct(BaseModel):
+    name: str
+    brand: str | None
+    quantity: str | None  # as their volunteers typed it, e.g. "125 g" or "12 x 355 ml"
+
+
+def _barcode_of(code: str) -> str | None:
+    """The UPC-A barcode a receipt's item code stands for, or None when it isn't one (Costco's own item numbers).
+
+    Real Canadian Superstore prints the first 11 digits without the check digit, and Walmart prints those 11 with a 0
+    where the check digit goes, so the check digit is always worked out again. A valid 12 digit code is unchanged.
+    shortcut: 8 and 13 digit barcodes (EAN) aren't looked up, no saved code is one yet, add them when one shows up.
+    """
+    if not BARCODE_BODY.fullmatch(code):
+        return None
+    body = code[:11]
+    total = sum(int(digit) * (3 if i % 2 == 0 else 1) for i, digit in enumerate(body))
+    return body + str((10 - total % 10) % 10)
+
+
+def _product_text(value: object) -> str | None:
+    """A text field from Open Food Facts, trimmed and capped, or None for anything empty or not text."""
+    return (value.strip()[:MAX_PRODUCT_TEXT] or None) if isinstance(value, str) else None
+
+
+def _fetch_product(barcode: str) -> tuple[str | None, str | None, str | None]:
+    """Name, brand and quantity from Open Food Facts, all None when it doesn't know the barcode. Call under
+    barcode_lock. Anything that isn't an answer (down, rate limited, unreadable) is a 503, and isn't cached."""
+    global _last_barcode_call
+    wait = _last_barcode_call + OFF_MIN_GAP_SECONDS - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    _last_barcode_call = time.monotonic()  # before the call, so a failed one still spaces out the next
+    try:
+        response = requests.get(OFF_URL.format(barcode), headers={"User-Agent": OFF_USER_AGENT},
+                                timeout=OFF_TIMEOUT_SECONDS)
+        if response.status_code == 404:
+            return None, None, None
+        response.raise_for_status()
+        product = response.json().get("product")
+    except (requests.exceptions.RequestException, ValueError, AttributeError) as e:
+        logger.warning("Open Food Facts lookup failed: %s", e)
+        raise HTTPException(status_code=503, detail="Couldn't get an answer from Open Food Facts.") from e
+    if not isinstance(product, dict):
+        return None, None, None
+    brands = _product_text(product.get("brands"))
+    return (
+        _product_text(product.get("product_name")),
+        (brands.split(",")[0].strip() or None) if brands else None,  # "Coca-Cola, Coke" lists every brand name
+        _product_text(product.get("quantity")),
+    )
+
+
+@app.get("/api/barcode/{code}")
+def lookup_barcode(code: Annotated[str, Path(max_length=40)]) -> BarcodeProduct:
+    """The product name, brand and package size Open Food Facts has for a receipt's item code, to prefill a review
+    row. Every answer is cached in barcode_lookups, misses included, so a code is only sent out once. 404 when the
+    code isn't a barcode or the product isn't known, 503 when Open Food Facts didn't answer."""
+    barcode = _barcode_of(code)
+    if barcode is None:
+        raise HTTPException(status_code=404, detail="That code isn't a barcode.")
+    with barcode_lock:  # held over the cache check too, so two rows with one code make one call
+        with closing(connect()) as conn:
+            cached = conn.execute(
+                "SELECT name, brand, quantity FROM barcode_lookups WHERE barcode = ?", (barcode,)
+            ).fetchone()
+        if cached is None:
+            cached = _fetch_product(barcode)
+            with closing(connect()) as conn, conn:
+                conn.execute(
+                    "INSERT INTO barcode_lookups (barcode, name, brand, quantity, looked_up_on) VALUES (?, ?, ?, ?, ?)",
+                    (barcode, *cached, date.today().isoformat()),
+                )
+            log_activity("barcode_lookup", barcode=barcode, found=cached[0] is not None)
+
+    name, brand, quantity = cached
+    if name is None:
+        raise HTTPException(status_code=404, detail="Open Food Facts doesn't know that product.")
+    return BarcodeProduct(name=name, brand=brand, quantity=quantity)
+
+
 # Item matching
 UNIT_PRICE = re.compile(r"\([^()]*\$[^()]*\)")  # e.g. "($0.57 per pill)", worked out from the price
 WEIGHT_RATE = re.compile(r"\(\s*\$(\d+(?:\.\d+)?)\s*per\s*(\d+(?:\.\d+)?)?\s*([a-z]+)\s*\)")  # "($7.72 per kg)"
