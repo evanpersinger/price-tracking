@@ -41,7 +41,7 @@ _RECEIPT_PROMPT = (  # Prompt given to LLM
     "'(3)85790000517  DRIZZILICI SHORE MRJ' gives '85790000517 DRIZZILICI SHORE MRJ', and a code printed "
     "after the name, like 'CHOCOLATE 190104059728', still goes first: '190104059728 CHOCOLATE'), item_name (a clean, consistent product name, "
     "e.g. 'Organic Bananas'), price (a number), category (what kind of item it is, e.g. produce), "
-    "quantity_info and on_sale.\n"
+    "quantity_info, on_sale and regular_price.\n"
     "price is the full amount actually charged for that item, matching what it adds to the subtotal. It is "
     "never a rate: a '$/kg' figure, or the unit price in an 'N @ price' line, is a rate, not a charge.\n"
     "A line below an item is never an item itself, and takes one of these forms:\n"
@@ -61,6 +61,9 @@ _RECEIPT_PROMPT = (  # Prompt given to LLM
     "such as '2 for $5' or '$4.99 ea or 2/$9.00', does not make an item on sale. A student, senior, "
     "military, employee or membership discount is not a sale either: its line is not an item, but it "
     "never makes any item on_sale, so leave on_sale false for the items it was applied to.\n"
+    "regular_price is what the item would have cost before the discount, only when the receipt prints it "
+    "(for example 'Qty: 1 Price: $34.00' above a 'Price Matching (-25.00%) -$8.50' line gives 34.00), for the "
+    "same quantity as price. It is null when the item is not on sale or the receipt doesn't print it.\n"
     "Only items that were bought are items. Ignore everything else on the receipt, including:\n"
     "- discount, coupon, instant savings and promo lines, and any line whose amount ends in a minus sign "
     "like 4.50- (they are never items, they only set on_sale on the item they apply to)\n"
@@ -422,8 +425,9 @@ def _drop_deals(receipt: dict) -> dict:
 
     An item the model flagged on_sale is dropped, and so is any item a discount line names by its code. A line that
     is a discount (a price of zero or less, or words like INSTANT SAVINGS) is dropped too. Sale prices aren't the
-    regular price, so they never reach the review page, the items table or the price history. A shelf offer left in
-    an item's quantity_info is cleared, the item itself stays.
+    regular price, so they never reach the review page, the items table or the price history. The exception is an
+    on_sale item whose receipt prints its regular_price above what was paid: it's kept at that regular price. A shelf
+    offer left in an item's quantity_info is cleared, the item itself stays.
     """
     items = receipt.get("items") or []
     discounted_codes = {
@@ -444,9 +448,18 @@ def _drop_deals(receipt: dict) -> dict:
         is_on_sale = item.get("on_sale") is True or any(
             re.search(rf"(?<!\d){re.escape(code)}(?!\d)", raw_name) for code in discounted_codes
         )
-        if is_deal_line or is_on_sale:
+        regular_price = item.get("regular_price")
+        # Only trusted above the paid price, so a misread that repeats the sale price never gets saved as regular
+        has_regular_price = (
+            isinstance(regular_price, int | float)
+            and isinstance(price, int | float)
+            and regular_price > price
+        )
+        if is_deal_line or (is_on_sale and not has_regular_price):
             dropped.append(item)
             continue
+        if is_on_sale:
+            item = {**item, "price": regular_price}
         quantity_info = item.get("quantity_info")
         if (
             quantity_info
@@ -454,7 +467,7 @@ def _drop_deals(receipt: dict) -> dict:
             and _DEAL_QUANTITY_RE.search(str(quantity_info))
         ):
             item = {**item, "quantity_info": None}
-        kept.append({key: value for key, value in item.items() if key != "on_sale"})
+        kept.append({key: value for key, value in item.items() if key not in ("on_sale", "regular_price")})
     return {**receipt, "items": kept, "_dropped_items": dropped}
 
 

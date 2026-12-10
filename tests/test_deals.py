@@ -25,6 +25,23 @@ def test_an_item_the_model_flagged_on_sale_is_dropped() -> None:
     assert "on_sale" not in result["items"][0]
 
 
+def test_an_on_sale_item_with_its_regular_price_printed_is_kept_at_that_price() -> None:
+    result = extract_receipt._drop_deals(receipt(
+        {"raw_name": "888408260953 NIKE CREW 6PK", "price": 25.50, "on_sale": True, "regular_price": 34.00},
+    ))
+
+    assert result["items"] == [{"raw_name": "888408260953 NIKE CREW 6PK", "price": 34.00}]
+
+
+@pytest.mark.parametrize("regular_price", [None, 25.50, 20.00])
+def test_an_on_sale_item_is_dropped_without_a_regular_price_above_what_was_paid(regular_price: float | None) -> None:
+    result = extract_receipt._drop_deals(receipt(
+        {"raw_name": "NIKE CREW 6PK", "price": 25.50, "on_sale": True, "regular_price": regular_price},
+    ))
+
+    assert result["items"] == []
+
+
 def test_a_discount_line_takes_its_item_with_it() -> None:
     result = extract_receipt._drop_deals(receipt(
         {"raw_name": "5051501 CHICKN BITES", "price": 21.99},
