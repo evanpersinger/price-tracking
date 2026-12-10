@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from db import backup_database, connect, log_activity
-from extract_receipt import RECEIPT_MODEL, extract_receipt
+from extract_receipt import RECEIPT_MODEL, extract_receipt, upc_check_digit
 
 PORT = 8021
 RECEIPT_MEDIA_TYPES = {"image/jpeg", "image/png"}
@@ -480,9 +480,7 @@ def _barcode_of(code: str) -> str | None:
     """
     if not BARCODE_BODY.fullmatch(code):
         return None
-    body = code[:11]
-    total = sum(int(digit) * (3 if i % 2 == 0 else 1) for i, digit in enumerate(body))
-    return body + str((10 - total % 10) % 10)
+    return code[:11] + upc_check_digit(code[:11])
 
 
 def _product_text(value: object) -> str | None:

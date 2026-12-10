@@ -114,7 +114,11 @@ def _image_ollama(model: str, image_b64: str, _media_type: str) -> str:
 
     A fuel receipt gets its own prompt, picked from the words on the receipt, so the grocery prompt stays as it was.
     """
-    prompt = _FUEL_PROMPT if _is_fuel_receipt(image_b64) else _RECEIPT_PROMPT
+    return _ask_ollama(model, _FUEL_PROMPT if _is_fuel_receipt(image_b64) else _RECEIPT_PROMPT, image_b64)
+
+
+def _ask_ollama(model: str, prompt: str, image_b64: str) -> str:
+    """Send one prompt and the receipt image to the local Ollama model and return its JSON reply."""
     response = requests.post(
         f"{OLLAMA_HOST}/api/chat",
         json={
@@ -471,6 +475,50 @@ def _drop_deals(receipt: dict) -> dict:
     return {**receipt, "items": kept, "_dropped_items": dropped}
 
 
+def upc_check_digit(body: str) -> str:
+    """The last digit of a 12 digit UPC-A barcode, worked out from its first 11."""
+    total = sum(int(digit) * (3 if i % 2 == 0 else 1) for i, digit in enumerate(body))
+    return str((10 - total % 10) % 10)
+
+
+# A 12 digit code at the start of raw_name (the prompt puts the code first). Ending in 0 is skipped since Walmart prints
+# a 0 where the check digit goes, the same exception as looksMisread on the review page.
+_UPC_AT_START_RE = re.compile(r"(\d{11})([1-9])(?!\d)")
+
+
+def _misread_code(raw_name: str) -> str | None:
+    """The 12 digit code at the start of raw_name when it fails its own check digit, so it was misread."""
+    match = _UPC_AT_START_RE.match(raw_name)
+    if match and upc_check_digit(match.group(1)) != match.group(2):
+        return match.group(0)
+    return None
+
+
+def _reread_misread_codes(receipt: dict, image_b64: str) -> dict:
+    """Ask the model again for each code that failed its check digit, one line at a time, and keep the new code only
+    when it passes. Asking the same full prompt again would give the same misread (temperature 0), so the question
+    points at the one line. A code still failing is left as it is, and the review page warns about it."""
+    items = []
+    for item in receipt.get("items") or []:
+        raw_name = str(item.get("raw_name") or "")
+        misread = _misread_code(raw_name)
+        if misread:
+            name = raw_name[len(misread):].strip()
+            prompt = (
+                f"On this receipt, the item line '{name}' has a 12 digit product code printed with it, which was "
+                f"read as {misread}. Read that code again digit by digit, exactly as printed. Return a JSON object "
+                "with code (the 12 digits as a string)."
+            )
+            try:
+                code = str(_extract_json(_ask_ollama(RECEIPT_MODEL, prompt, image_b64)).get("code") or "")
+            except (ValueError, requests.exceptions.RequestException):
+                code = ""  # the first read still stands, the review page warns about it
+            if re.fullmatch(r"\d{12}", code) and upc_check_digit(code[:11]) == code[11]:
+                item = {**item, "raw_name": f"{code} {name}"}
+        items.append(item)
+    return {**receipt, "items": items}
+
+
 def extract_receipt(image_bytes: bytes, media_type: str) -> dict:
     """Read one receipt image with the local model (RECEIPT_MODEL) and return its JSON as a dict, deals dropped.
 
@@ -481,7 +529,7 @@ def extract_receipt(image_bytes: bytes, media_type: str) -> dict:
     image_b64 = base64.standard_b64encode(image_bytes).decode("ascii")
     raw_reply = _image_ollama(RECEIPT_MODEL, image_b64, media_type)
     receipt = _drop_deals(_fix_misread_unit_price(_read_printed_date(_extract_json(raw_reply))))
-    return {**receipt, "_raw_reply": raw_reply}
+    return {**_reread_misread_codes(receipt, image_b64), "_raw_reply": raw_reply}
 
 
 PROVIDERS = {"local": _image_ollama, "script": _image_script}
