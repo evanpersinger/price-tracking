@@ -1187,6 +1187,12 @@ select.review-input {
   min-height: 9rem; /* room for the header tooltip below a table with only one row, or it adds a scrollbar */
 }
 
+/* Notes under a box (receipt name, unit price) would push it above the others in a centered row, so every box sits at
+   the top and the notes hang below it */
+.items.review-items td {
+  vertical-align: top;
+}
+
 .raw-name {
   margin-top: 4px;
   color: var(--text-muted);

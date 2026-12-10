@@ -493,7 +493,7 @@ export function ReceiptReview({ result, onDone }: Props) {
         <>
         {regularRows.length > 0 && (
         <div className="review-table-wrap">
-          <table className="items">
+          <table className="items review-items">
             <thead>
               <tr>
                 <th className="review-fit">Add</th>
@@ -745,7 +745,7 @@ export function ReceiptReview({ result, onDone }: Props) {
           <>
             <h3 className="review-subheading">Priced by weight</h3>
             <div className="review-table-wrap">
-              <table className="items">
+              <table className="items review-items">
                 <thead>
                   <tr>
                     <th className="review-fit">Add</th>
