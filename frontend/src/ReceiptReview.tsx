@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { addItem } from './api.ts'
+import { useEffect, useRef, useState } from 'react'
+import { addItem, lookupBarcode } from './api.ts'
 import { findBrandInName, findClosestBrand, isOldSpice, isSoda } from './brands.ts'
 import { COUNTRIES } from './countries.ts'
 import { dedupeExact } from './dedupeExact.ts'
@@ -14,7 +14,7 @@ import { litresIn, priceOfOne, readQuantity } from './quantityInfo.ts'
 import { sizeInName } from './sizeInName.ts'
 import { typicalSize } from './typicalSize.ts'
 import { useLoad } from './useLoad.ts'
-import type { Country, Item, NewItem, ReceiptItem, ReceiptResult, Store } from './types.ts'
+import type { BarcodeProduct, Country, Item, NewItem, ReceiptItem, ReceiptResult, Store } from './types.ts'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const NO_BRAND = 'No Brand' // what a blank brand is saved as, see DATA_CONVENTIONS.md
@@ -64,6 +64,7 @@ interface Row {
   rate: string // the price per rateUnit, prefilled from the receipt's weight line, editable like any other field
   rateUnit: string // "kg", "lb", "100g", ... exactly as the receipt's quantity line denominates it
   known: boolean // matched an entry in knownItems.ts, which wins over a saved item
+  fromLookup: boolean // some box was filled in from Open Food Facts, see fillFromLookup
   include: boolean
   status: RowStatus
   historyOnly: boolean // added, but the receipt is older than the saved item, so only its price history changed
@@ -139,6 +140,7 @@ function toRow(item: ReceiptItem, id: number, store: string): Row {
     rate: ratePerUnit ? String(ratePerUnit.amount) : '',
     rateUnit: ratePerUnit?.unit ?? '',
     known: known !== undefined,
+    fromLookup: false,
     include: true,
     status: 'idle',
     historyOnly: false,
@@ -162,6 +164,20 @@ function fillFromSaved(row: Row, storeItems: Item[]): Row {
     size: size === null ? '' : String(size),
     unit,
   }
+}
+
+// The last fallback, for a code nothing else knew: fills only what's still untouched from Open Food Facts (the name while
+// it's still the receipt name, brand and size while empty). Run when the answer comes in, so anything typed meanwhile
+// stays. The size only fills from a plain "125 g", a pack like "12 x 355 ml" is left for the person (see sizeInName).
+function fillFromLookup(row: Row, product: BarcodeProduct, savedBrands: readonly string[]): Row {
+  if (row.status !== 'idle') return row
+  const displayName = row.displayName === row.receiptName ? product.name : row.displayName
+  const brand = row.brand === '' && product.brand ? (findClosestBrand(product.brand, savedBrands) ?? product.brand) : row.brand
+  const named =
+    row.size === '' && !row.isByWeight && product.quantity ? sizeInName(product.quantity.replace(/\s+/g, '')) : undefined
+  const filled = { ...row, displayName, brand, size: named?.size ?? row.size, unit: named?.unit ?? row.unit }
+  const changed = filled.displayName !== row.displayName || filled.brand !== row.brand || filled.size !== row.size
+  return changed ? { ...filled, fromLookup: true } : row
 }
 
 function parsePositive(text: string): number | null {
@@ -319,6 +335,24 @@ export function ReceiptReview({ result, onDone }: Props) {
     setFilledFor(existingStoreId)
     if (existingStore) setRows((current) => current.map((row) => fillFromSaved(row, existingStore.items)))
   }
+
+  // Once the store list is in (so saved items are known), each code that's neither a known item nor saved at the store
+  // is looked up on Open Food Facts, one after another, once per receipt. The server caches and spaces out the calls.
+  const lookupsStarted = useRef(false)
+  useEffect(() => {
+    if (storeList === null || lookupsStarted.current) return
+    lookupsStarted.current = true
+    const savedCodes = new Set(existingStore?.items.map((item) => item.item_code))
+    const codes = new Set(rows.filter((row) => !row.known && !savedCodes.has(row.code ?? null)).map((row) => row.code))
+    void (async () => {
+      for (const code of codes) {
+        if (code === undefined) continue
+        const product = await lookupBarcode(code)
+        if (product === null) continue
+        setRows((current) => current.map((row) => (row.code === code ? fillFromLookup(row, product, savedBrands) : row)))
+      }
+    })()
+  }, [storeList, existingStore, rows, savedBrands])
 
   // Priced-by-weight rows (produce, a bulk bin) get their own simpler table below the regular one, same order as
   // the data pages' StoreTable/ByWeightTable split, so they don't show Count/Size/Dose columns that don't apply.
@@ -549,6 +583,7 @@ export function ReceiptReview({ result, onDone }: Props) {
                       {!isFuelReceipt && (
                         <div className="raw-name">Receipt name: {row.rawName || 'nothing'}</div>
                       )}
+                      {row.fromLookup && <div className="raw-name">Filled in from Open Food Facts, check it</div>}
                     </td>
                     <td>
                       <input
@@ -755,6 +790,7 @@ export function ReceiptReview({ result, onDone }: Props) {
                             onBlur={() => fixDisplayName(row)}
                           />
                           <div className="raw-name">Receipt name: {row.rawName || 'nothing'}</div>
+                          {row.fromLookup && <div className="raw-name">Filled in from Open Food Facts, check it</div>}
                         </td>
                         <td>
                           <div className="review-size">

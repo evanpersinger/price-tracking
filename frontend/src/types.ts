@@ -132,6 +132,13 @@ export interface AddedItem {
   history_only: boolean // the receipt is older than the saved item, so it only went into the price history
 }
 
+// What GET /api/barcode/{code} returns, from Open Food Facts, crowdsourced so it can be wrong
+export interface BarcodeProduct {
+  name: string
+  brand: string | null
+  quantity: string | null // as their volunteers typed it, e.g. "125 g" or "12 x 355 ml"
+}
+
 // What POST /api/receipt returns. The fields come straight from the model's reply, so any of them can be missing.
 export interface ReceiptItem {
   raw_name: string // exactly as printed on the receipt
