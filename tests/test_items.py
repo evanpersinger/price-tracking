@@ -164,6 +164,20 @@ def test_adding_an_item_logs_an_insert(add_item: Callable[..., dict]) -> None:
     )
 
 
+def test_an_item_filled_from_open_food_facts_logs_what_it_suggested(add_item: Callable[..., dict]) -> None:
+    with closing(db.connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO barcode_lookups (barcode, name, brand, quantity, looked_up_on) VALUES (?, ?, ?, ?, ?)",
+            ("060410054383", "Chipits dark chocolate chips", "Hershey's", "225 g", "2026-12-09"),
+        )
+
+    add_item(item_code="06041005438", from_lookup=True)
+
+    [entry] = activity_log()
+    assert entry["from_lookup"] is True
+    assert entry["lookup"] == {"name": "Chipits dark chocolate chips", "brand": "Hershey's", "quantity": "225 g"}
+
+
 def test_overwriting_an_item_logs_only_the_changed_fields(add_item: Callable[..., dict]) -> None:
     add_item(item_code="123456", price_cents=1000)
     add_item(item_code="123456", price_cents=1200, name="Large Eggs 12")

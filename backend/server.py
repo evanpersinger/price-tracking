@@ -149,6 +149,7 @@ class NewItem(BaseModel):
     dose_mg: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     # the volume of a single can or bottle, empty when not applicable
     unit_volume_ml: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    from_lookup: bool = False  # the review page filled this item in from Open Food Facts, only logged
 
     model_config = {"str_strip_whitespace": True}
 
@@ -192,6 +193,18 @@ def add_item(new_item: NewItem) -> AddedItem:
         # Take the write lock now, so a second request for the same new store or item waits here and then finds the
         # row this one saved, instead of both seeing nothing and the second insert failing
         conn.execute("BEGIN IMMEDIATE")
+        # Logged next to what was saved, so how often Open Food Facts filled an item, and how often it was wrong, can
+        # be read from activity.log
+        lookup_fields: dict[str, object] = {}
+        if new_item.from_lookup:
+            looked_up = conn.execute(
+                "SELECT name, brand, quantity FROM barcode_lookups WHERE barcode = ?",
+                (_barcode_of(new_item.item_code or ""),),
+            ).fetchone()
+            lookup_fields = {
+                "from_lookup": True,
+                "lookup": dict(zip(("name", "brand", "quantity"), looked_up)) if looked_up else None,
+            }
         # Capitals don't matter in a store name, accented ones included. SQLite's lower() only folds plain letters, so
         # ÉPICERIE would not match Épicerie and a second store would be made, hence the comparison in Python
         saved_stores = conn.execute(
@@ -311,14 +324,14 @@ def add_item(new_item: NewItem) -> AddedItem:
         changes = {field: {"old": old, "new": new_fields[field]}
                    for field, old in old_fields.items() if old != new_fields[field]}
         log_activity("overwrite", store=new_item.store, country=new_item.country, item_id=item_id,
-                      item_code=new_item.item_code, changes=changes)
+                      item_code=new_item.item_code, changes=changes, **lookup_fields)
     else:
         log_activity("insert", store=new_item.store, country=new_item.country, item_id=item_id,
                       name=new_item.name, display_name=new_item.display_name, price_cents=new_item.price_cents,
                       item_count=new_item.item_count, weight_g=new_item.weight_g, volume_ml=new_item.volume_ml,
                       brand=brand,
                       item_code=new_item.item_code, fuel_type=new_item.fuel_type, dose_mg=new_item.dose_mg,
-                      unit_volume_ml=new_item.unit_volume_ml)
+                      unit_volume_ml=new_item.unit_volume_ml, **lookup_fields)
 
     return AddedItem(
         id=item_id, store_id=store_id, name=new_item.name, display_name=new_item.display_name,
