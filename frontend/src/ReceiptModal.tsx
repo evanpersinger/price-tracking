@@ -6,6 +6,7 @@ import type { ReceiptResult } from './types.ts'
 const RECEIPT_TYPES = ['image/jpeg', 'image/png'] // what POST /api/receipt accepts
 
 interface Props {
+  initialFile?: File // dropped on the page, read as soon as the modal opens
   onClose: () => void
   onResult: (result: ReceiptResult) => void
 }
@@ -15,9 +16,10 @@ function allowDrop(event: DragEvent) {
   event.preventDefault()
 }
 
-export function ReceiptModal({ onClose, onResult }: Props) {
+export function ReceiptModal({ initialFile, onClose, onResult }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const startedInitialRead = useRef(false) // StrictMode runs effects twice in dev, the receipt is read once
   const [isReading, setIsReading] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -25,6 +27,10 @@ export function ReceiptModal({ onClose, onResult }: Props) {
   useEffect(() => {
     const dialog = dialogRef.current
     if (dialog && !dialog.open) dialog.showModal()
+    if (initialFile && !startedInitialRead.current) {
+      startedInitialRead.current = true
+      void readReceipt(initialFile)
+    }
   }, [])
 
   async function readReceipt(file: File | undefined) {
