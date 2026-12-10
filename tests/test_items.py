@@ -277,11 +277,23 @@ def test_a_purchase_with_a_date_is_saved_and_recorded_in_the_history(
     assert history() == [(item["id"], 1299, "2026-09-28")]
 
 
-def test_an_item_with_no_code_is_saved_but_not_tracked(client: TestClient, add_item: Callable[..., dict]) -> None:
-    add_item(price_cents=1299, purchased_on="2026-09-28")
+def test_an_item_with_no_code_is_tracked_by_its_name(client: TestClient, add_item: Callable[..., dict]) -> None:
+    first = add_item(price_cents=1299, purchased_on="2026-09-28")
+    add_item(price_cents=1399, purchased_on="2026-10-28")
 
     assert len(stores_in(client)[0]["items"]) == 1
-    assert history() == []
+    assert history() == [(first["id"], 1299, "2026-09-28"), (first["id"], 1399, "2026-10-28")]
+
+
+def test_an_item_with_no_code_saved_with_its_size_unknown_keeps_its_history_once_the_size_is_added(
+    client: TestClient, add_item: Callable[..., dict]
+) -> None:
+    first = add_item(item_count=None, size_unknown=True, price_cents=1500, purchased_on="2026-09-28")
+    add_item(item_count=None, weight_g=1200, price_cents=1500, purchased_on="2026-10-28")
+
+    [saved] = stores_in(client)[0]["items"]
+    assert (saved["id"], saved["weight_g"]) == (first["id"], 1200)
+    assert [item_id for item_id, _, _ in history()] == [first["id"], first["id"]]
 
 
 def test_gas_is_tracked_even_with_no_code(client: TestClient, add_item: Callable[..., dict]) -> None:
@@ -314,20 +326,16 @@ def test_an_older_receipt_goes_in_the_history_but_keeps_the_current_price(
     assert older["history_only"] is True
 
 
-def test_an_older_receipt_for_an_item_with_no_item_code_is_turned_away(
+def test_an_older_receipt_for_an_item_with_no_item_code_only_goes_in_the_history(
     client: TestClient, add_item: Callable[..., dict]
 ) -> None:
-    """With no code there is no price history to put it in, and it must not overwrite the newer saved price."""
     add_item(price_cents=500, purchased_on="2026-10-01")
+    older = add_item(price_cents=400, purchased_on="2026-09-01")
 
-    response = client.post("/api/items", json={
-        "country": "CA", "store": "Costco", "name": "Large Eggs", "display_name": "Eggs", "price_cents": 400,
-        "item_count": 12, "purchased_on": "2026-09-01",
-    })
-
-    assert response.status_code == 422
     [saved] = stores_in(client)[0]["items"]
     assert (saved["price_cents"], saved["purchased_on"]) == (500, "2026-10-01")
+    assert [(price, day) for _, price, day in history()] == [(500, "2026-10-01"), (400, "2026-09-01")]
+    assert older["history_only"] is True
 
 
 def test_an_item_with_no_saved_date_is_overwritten_by_a_dated_receipt(

@@ -94,8 +94,9 @@ instead of inserting a new one:
    alone. Brand is deliberately **not** checked. Since the name is now always the receipt's own text (see above),
    two genuinely different products should differ in their printed name reliably enough. The known accepted risk
    is a false positive: two different products of the same size at the same codeless store with a near-identical
-   printed name would merge. The other side of it: a saved row with no size (some imported rows) is never matched
-   by a sized receipt item, and a mistyped size on a repeat purchase makes a new row instead of a 422.
+   printed name would merge. A saved row with no size (saved with its size "unknown", or an imported row) takes the
+   first size a matching receipt item gives it, so its price history stays on one row; a row with the same size wins
+   over it. A mistyped size on a repeat purchase of a sized row makes a new row instead of a 422.
 3. A gas item (`fuel_type` set) is never matched this way, every fill-up is deliberately its own row.
 
 **Stores known to print no item code** (everything there goes through the name match in point 2): Bulk Barn, Bulk
@@ -121,7 +122,7 @@ required: without one there is no telling whether the receipt is older than the 
 `POST /api/items` rejects a missing date and a date in the future (a 422). There is no limit on how old a date can be,
 an old receipt's price is still wanted in the price history. A receipt dated before the saved item's date only goes into
 the price history and leaves the saved row alone (the response has `history_only: true`, and the review page shows
-"History only"), and for an item with no item code, which has no history, it is turned away with a 422 instead. A saved
+"History only"), with or without an item code. A saved
 item with no date (every imported one) has nothing to compare with, so any dated receipt overwrites it. A misread year
 now goes through without an error, so the review page's date box is worth a look, and "History only" on a row is the
 sign the date is older than the saved one. Rows saved before these checks existed, with no date, are not checked.

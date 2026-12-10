@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS items (
 );
 
 -- One row each time an item was bought, kept for good so prices can be tracked over time. A purchase whose date
--- couldn't be read from the receipt, or whose item has no item code (gas aside), isn't recorded here.
+-- couldn't be read from the receipt isn't recorded here. An item with no code was matched to its row by name.
 CREATE TABLE IF NOT EXISTS price_history (
     id INTEGER PRIMARY KEY,
     item_id INTEGER NOT NULL REFERENCES items(id),

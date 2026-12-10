@@ -179,13 +179,11 @@ def add_item(new_item: NewItem) -> AddedItem:
     """Add an item with its price to a store, creating the store if it isn't in that country yet.
 
     The receipt's date is required, and never defaulted to today: a guess would corrupt the price history, and without
-    a date there is no telling whether the receipt is older than the saved item and must not overwrite it. With an item
-    code (or a fuel type, gas has no code), the price is also recorded in price_history, even when an existing item is
-    overwritten. Any other item is saved but not tracked.
+    a date there is no telling whether the receipt is older than the saved item and must not overwrite it. The price is
+    also recorded in price_history, even when an existing item is overwritten.
 
     A receipt can be any age. One older than the one the saved item came from is only recorded in price_history, the
-    saved price, size and date stay, and `history_only` is true in the response, which still echoes the receipt. An item
-    with no item code has no price_history, so for it that receipt is turned away with a 422.
+    saved price, size and date stay, and `history_only` is true in the response, which still echoes the receipt.
     """
     if new_item.purchased_on is None:
         raise HTTPException(status_code=422, detail="That receipt has no date, add one.")
@@ -261,23 +259,19 @@ def add_item(new_item: NewItem) -> AddedItem:
             # look like a different one. A by-weight item has no size, so it matches on its name alone.
             new_name = UNIT_PRICE.sub(" ", new_item.name).lower()
             new_amounts = _amounts_of(new_item.name, new_item.item_count, new_item.weight_g, new_item.volume_ml)
+            same_name = [
+                row for row in candidates
+                if difflib.SequenceMatcher(None, new_name, UNIT_PRICE.sub(" ", row[1]).lower()).ratio()
+                >= DUPLICATE_NAME_SIMILARITY
+            ]
+            # A row saved with its size unknown takes the first size it's given, so its history stays on one row.
+            # A row with the same size wins over it.
             existing = next(
-                (row for row in candidates
-                 if difflib.SequenceMatcher(None, new_name, UNIT_PRICE.sub(" ", row[1]).lower()).ratio()
-                 >= DUPLICATE_NAME_SIMILARITY
-                 and _same_sizes(_amounts_of(row[1], row[4], row[5], row[6]), new_amounts)),
+                (row for row in same_name if _same_sizes(_amounts_of(row[1], row[4], row[5], row[6]), new_amounts)),
                 None,
-            )
+            ) or next((row for row in same_name if not _amounts_of(row[1], row[4], row[5], row[6])), None)
         # Dates are ISO strings, so comparing them as text orders them by day
         older_receipt = bool(existing and existing[-1] and purchased_on < existing[-1])
-        # Only an item with a code is tracked (name and price are always there), plus gas, which has none by design
-        tracked = bool(new_item.item_code or new_item.fuel_type)
-        if older_receipt and not tracked:
-            raise HTTPException(
-                status_code=422,
-                detail="That receipt is older than the saved one, and an item with no item code isn't tracked, "
-                "so it can't be added.",
-            )
         if existing:
             _reject_a_size_typo(existing, new_item)
             item_id = existing[0]
@@ -298,15 +292,14 @@ def add_item(new_item: NewItem) -> AddedItem:
             ).lastrowid
         # The same item, price and date again is the same receipt sent twice (a double click, a retry), so it is not
         # recorded a second time
-        if tracked:
-            tracked_cents = _tracked_price_cents(new_item)
-            conn.execute(
-                "INSERT INTO price_history (item_id, item_code, price_cents, purchased_on) "
-                "SELECT ?, ?, ?, ? WHERE NOT EXISTS "
-                "(SELECT 1 FROM price_history WHERE item_id = ? AND price_cents = ? AND purchased_on = ?)",
-                (item_id, new_item.item_code, tracked_cents, purchased_on,
-                 item_id, tracked_cents, purchased_on),
-            )
+        tracked_cents = _tracked_price_cents(new_item)
+        conn.execute(
+            "INSERT INTO price_history (item_id, item_code, price_cents, purchased_on) "
+            "SELECT ?, ?, ?, ? WHERE NOT EXISTS "
+            "(SELECT 1 FROM price_history WHERE item_id = ? AND price_cents = ? AND purchased_on = ?)",
+            (item_id, new_item.item_code, tracked_cents, purchased_on,
+             item_id, tracked_cents, purchased_on),
+        )
 
     if older_receipt:
         log_activity("older_receipt", store=new_item.store, country=new_item.country, item_id=item_id,
