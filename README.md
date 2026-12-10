@@ -61,6 +61,7 @@ The tests don't need Ollama or Tesseract.
 ## How it works
 
 - **Adding items:** the model reads the receipt and saves nothing until you review it. The Item name box is the item's display name, and the receipt's printed text is saved next to it. One receipt is read at a time.
+- **Barcode lookup:** on the review page, an item code the app hasn't seen before is looked up on [Open Food Facts](https://world.openfoodfacts.org) by its barcode, and any still empty name, brand or size box is filled in from it, marked "Filled in from Open Food Facts". This is the one part of the app that sends data off your computer: just the barcode, nothing else from the receipt. Every answer is cached in the database, so a barcode is only sent once. Their data is crowdsourced and can be wrong, so check it before saving. Costco's own item numbers aren't barcodes and are never sent.
 - **Cheapest:** each store's items are compared per item, per gram or per ml, and produce or bulk items with no size are compared per kg. The search lists what every store sells an item for, cheapest first.
 - **Cheaper elsewhere:** Store Prices says when another store sells the same item for less. It only compares items with the same real brand and size, the rules are in [DATA_CONVENTIONS.md](DATA_CONVENTIONS.md).
 - **Price history:** an item with an item code and a date is also recorded in the price history, which Price Tracking graphs. Produce and bulk-bin items, which are priced by weight, record their price per kg instead of the total paid.
@@ -74,4 +75,4 @@ The tests don't need Ollama or Tesseract.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Store logos belong to their respective owners and are not covered by this license.
+MIT, see [LICENSE](LICENSE). Store logos belong to their respective owners and are not covered by this license. Product data from the barcode lookup comes from [Open Food Facts](https://world.openfoodfacts.org), available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
