@@ -61,7 +61,7 @@ interface Row {
   price: string
   count: string
   dose: string // optional: the amount in a single capsule/tablet/can/bottle, a shortcut that fills in size+unit below
-  doseUnit: DoseUnit
+  doseUnit: DoseUnit | '' // '' until the person picks one, shown as the size's own unit (see doseUnitOf)
   size: string
   unit: SizeUnit | '' // defaults to 'none' (sold as whole units, no size needed) unless the receipt or a known item
   // gives a real weight/volume; '' only once the person clears the dropdown themselves
@@ -89,9 +89,13 @@ function isSodaRow(row: Row): boolean {
   return isSoda(row.brand, `${row.rawName} ${row.displayName}`)
 }
 
-// Follows the size's kind (see KIND_OF_UNIT), so a size that came filled in as ml shows ml here too, not the mg default
+const DOSE_UNIT_MATCHING_SIZE: Partial<Record<SizeUnit, DoseUnit>> = { g: 'g', kg: 'g', ml: 'ml', L: 'L' }
+
+// Until the person picks a unit it's the size's own (g next to g, ml next to ml), mg when the size has none. A picked
+// unit is kept unless it's the other kind from the size (see KIND_OF_UNIT), then it follows the size.
 function doseUnitOf(row: Row): DoseUnit {
   if (isSodaRow(row)) return 'ml'
+  if (row.doseUnit === '') return (row.unit && DOSE_UNIT_MATCHING_SIZE[row.unit]) || 'mg'
   const sizeKind = kindOf(row.unit)
   const doseKind = kindOf(row.doseUnit)
   return sizeKind && doseKind && sizeKind !== doseKind ? sizeKind : row.doseUnit
@@ -135,7 +139,7 @@ function toRow(item: ReceiptItem, id: number, store: string): Row {
     price: price === null ? '' : String(price),
     count: known ? String(known.count) : (quantity?.count ?? ''),
     dose: '',
-    doseUnit: 'mg',
+    doseUnit: '',
     size: known?.size !== undefined ? String(known.size) : (named?.size ?? quantity?.size ?? ''),
     unit: known?.unit ?? named?.unit ?? quantity?.unit ?? 'none',
     brand:
