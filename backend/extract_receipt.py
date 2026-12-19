@@ -481,14 +481,15 @@ def upc_check_digit(body: str) -> str:
     return str((10 - total % 10) % 10)
 
 
-# A 12 digit code at the start of raw_name (the prompt puts the code first). Ending in 0 is skipped since Walmart prints
-# a 0 where the check digit goes, the same exception as looksMisread on the review page.
-_UPC_AT_START_RE = re.compile(r"(\d{11})([1-9])(?!\d)")
+# A 12 digit code in raw_name, before or after the name (the prompt asks for it first, the model doesn't always listen).
+# Ending in 0 is skipped since Walmart prints a 0 where the check digit goes, the same exception as looksMisread on the
+# review page.
+_UPC_RE = re.compile(r"(?<!\d)(\d{11})([1-9])(?!\d)")
 
 
 def _misread_code(raw_name: str) -> str | None:
-    """The 12 digit code at the start of raw_name when it fails its own check digit, so it was misread."""
-    match = _UPC_AT_START_RE.match(raw_name)
+    """The 12 digit code in raw_name when it fails its own check digit, so it was misread."""
+    match = _UPC_RE.search(raw_name)
     if match and upc_check_digit(match.group(1)) != match.group(2):
         return match.group(0)
     return None
@@ -527,14 +528,19 @@ def _ask_model_for_code(name: str, misread: str, image_b64: str) -> str:
 def _reread_misread_codes(receipt: dict, image_b64: str) -> dict:
     """Fix each code that failed its check digit. Tesseract goes first: a valid barcode it read that's one digit off
     the model's is taken, one digit so another item's barcode can't swap in. Otherwise the model is asked again. A new
-    code is kept only when it passes the check digit, else the first read stays and the review page warns about it."""
+    code is kept only when it passes the check digit, else the first read stays and the review page warns about it.
+
+    Walmart is skipped: it prints 13 digit barcodes without their check digit, so a right code fails the check and the
+    barcode of a similar item on the receipt would replace it."""
+    if "walmart" in str(receipt.get("store") or "").lower():
+        return receipt
     ocr_codes: set[str] | None = None  # OCR runs once per receipt, and only when a code needs it
     items = []
     for item in receipt.get("items") or []:
         raw_name = str(item.get("raw_name") or "")
         misread = _misread_code(raw_name)
         if misread:
-            name = raw_name[len(misread):].strip()
+            name = raw_name.replace(misread, "", 1).strip()
             if ocr_codes is None:
                 ocr_codes = _ocr_valid_upcs(image_b64)
             close = [code for code in ocr_codes if sum(a != b for a, b in zip(code, misread)) == 1]

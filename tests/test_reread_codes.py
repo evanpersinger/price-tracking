@@ -38,6 +38,14 @@ def test_a_tesseract_barcode_one_digit_off_fixes_the_code_without_asking_the_mod
     assert prompts == []
 
 
+def test_a_misread_code_printed_after_the_name_is_fixed_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub(monkeypatch, {"888408260963"}, "")
+
+    result = extract_receipt._reread_misread_codes(receipt("NIKE CREW 6PK 888408260953"), "image")
+
+    assert result["items"][0]["raw_name"] == FIXED
+
+
 def test_the_model_is_asked_when_tesseract_has_nothing_close(monkeypatch: pytest.MonkeyPatch) -> None:
     prompts = stub(monkeypatch, {"060410054383"}, "888408260963")
 
@@ -53,6 +61,17 @@ def test_a_reread_that_still_fails_its_check_digit_keeps_the_first_read(monkeypa
     result = extract_receipt._reread_misread_codes(receipt(MISREAD), "image")
 
     assert result["items"][0]["raw_name"] == MISREAD
+
+
+def test_a_walmart_code_is_never_swapped_for_a_similar_items_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts = stub(monkeypatch, {"940314200225"}, "940314200225")
+    walmart = {"store": "Walmart", "items": [
+        {"raw_name": "WHIT COCONUT 940314200227", "price": 6.97},
+        {"raw_name": "WHIT ALMD GO 940314200225", "price": 6.97},
+    ]}
+
+    assert extract_receipt._reread_misread_codes(walmart, "image") == walmart
+    assert prompts == []
 
 
 @pytest.mark.parametrize("raw_name", [
