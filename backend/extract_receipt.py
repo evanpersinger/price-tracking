@@ -20,7 +20,9 @@ from pytesseract import Output
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 OLLAMA_KEEP_ALIVE = "15s"  # stop the model 15 seconds after the run, overrides Ollama's 5 min default
-RECEIPT_MODEL = os.environ.get("RECEIPT_MODEL", "qwen3.5:4b")  # model the API uses, set RECEIPT_MODEL to switch
+# Ollama reserves memory for the whole window up front. A 16 item receipt uses about 4,600 tokens, photo included.
+OLLAMA_CONTEXT_TOKENS = 9000
+RECEIPT_MODEL = os.environ.get("RECEIPT_MODEL", "qwen3-vl:4b-instruct")  # model the API uses, set it to switch
 MEDIA_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 INPUT_DIR = Path(__file__).parent / "input"
 OUTPUT_DIR = Path(__file__).parent / "output"
@@ -110,10 +112,11 @@ _FUEL_WORDS_NEEDED = 2
 
 # Local (Ollama)
 def _image_ollama(model: str, image_b64: str, _media_type: str) -> str:
-    """Send the receipt to the local Ollama vision model and return its JSON reply.
+    """Send the receipt, cropped to its sides, to the local Ollama vision model and return its JSON reply.
 
     A fuel receipt gets its own prompt, picked from the words on the receipt, so the grocery prompt stays as it was.
     """
+    image_b64 = _crop_sides(image_b64)
     return _ask_ollama(model, _FUEL_PROMPT if _is_fuel_receipt(image_b64) else _RECEIPT_PROMPT, image_b64)
 
 
@@ -126,7 +129,7 @@ def _ask_ollama(model: str, prompt: str, image_b64: str) -> str:
             "messages": [{"role": "user", "content": prompt, "images": [image_b64]}],
             "format": "json",
             "stream": False,
-            "options": {"temperature": 0},
+            "options": {"temperature": 0, "num_ctx": OLLAMA_CONTEXT_TOKENS},
             "think": False,  # skip the hidden reasoning on models that support it
             "keep_alive": OLLAMA_KEEP_ALIVE,
         },
@@ -152,6 +155,39 @@ def _preprocess_for_ocr(image: Image.Image) -> Image.Image:
     image = ImageEnhance.Contrast(image).enhance(1.5)
     image = ImageEnhance.Sharpness(image).enhance(1.2)
     return image.filter(ImageFilter.MedianFilter(size=3))
+
+
+_CROP_OCR_LONG_SIDE = 2500  # pixels, enough for Tesseract to find the words
+_CROP_MIN_WORDS = 15  # with fewer, the words can't be trusted to show where the receipt is
+_CROP_PADDING = 0.04  # of the photo's longer side, left around the words
+
+
+def _crop_sides(image_b64: str) -> str:
+    """Cut off the background left and right of the receipt, so its text stays large when Ollama shrinks the photo.
+
+    Only the sides: Tesseract doesn't see a store logo as words, so cropping the top could cut it off. The photo comes
+    back as it was when OCR can't run or finds too few words.
+    """
+    try:
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(base64.standard_b64decode(image_b64)))).convert("RGB")
+        scale = min(1.0, _CROP_OCR_LONG_SIDE / max(image.size))
+        small = image.convert("L").resize((round(image.width * scale), round(image.height * scale)))
+        data = pytesseract.image_to_data(small, config=r"--oem 3 --psm 11", output_type=Output.DICT)
+    except (pytesseract.TesseractError, OSError):
+        return image_b64
+    words = [
+        (left, left + width)
+        for left, width, confidence, word in zip(data["left"], data["width"], data["conf"], data["text"])
+        if float(confidence) >= 60 and sum(char.isalnum() for char in word) >= 3
+    ]
+    if len(words) < _CROP_MIN_WORDS:
+        return image_b64
+    padding = _CROP_PADDING * max(image.size)
+    left = max(0, round(min(start for start, _ in words) / scale - padding))
+    right = min(image.width, round(max(end for _, end in words) / scale + padding))
+    buffer = io.BytesIO()
+    image.crop((left, 0, right, image.height)).save(buffer, "JPEG", quality=95)
+    return base64.standard_b64encode(buffer.getvalue()).decode("ascii")
 
 
 def _is_fuel_receipt(image_b64: str) -> bool:
